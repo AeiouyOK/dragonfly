@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>蜻蜓四翅傅里叶轨迹演示</title>
+<style>
+:root{--bg:#f4f7fb;--fg:#1e293b;--mut:#64748b;--panel:#ffffff;--line:#cbd5e1;--acc:#0284c7;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#070b14;--fg:#e2e8f0;--mut:#94a3b8;--panel:#0f1729;--line:#243049;--acc:#38bdf8}}
+:root[data-theme="dark"]{--bg:#070b14;--fg:#e2e8f0;--mut:#94a3b8;--panel:#0f1729;--line:#243049;--acc:#38bdf8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+h1{font-size:16px;margin:10px 12px 0}
+.sub{margin:0 12px 6px;color:var(--mut);font-size:12px}
+#stage{width:100%;height:50vh;min-height:280px;display:block;touch-action:none}
+.row{display:flex;gap:6px;flex-wrap:wrap;padding:0 12px 8px}
+button{font:inherit;font-size:12px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--fg)}
+button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
+.card{margin:0 12px 10px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.s{margin:6px 0}
+.s div{display:flex;justify-content:space-between;font-size:12px}
+.s b{color:var(--acc);font-family:monospace;font-weight:600}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.charts{display:flex;gap:8px}
+.charts canvas{flex:1;min-width:0;height:110px}
+.cap{font-size:11px;color:var(--mut)}
+.leg span{margin-right:10px;font-size:12px}
+.leg i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
+#ph{font-family:monospace;font-size:12px}
+</style>
+</head>
+<body>
+<h1>蜻蜓四翅傅里叶轨迹 3D 演示</h1>
+<p class="sub">拍动角 φ、偏角 θ 各做傅里叶展开，翅长守恒。拖动旋转，滚轮/双指缩放。</p>
+<canvas id="stage"></canvas>
+<div class="row" id="cams">
+<button class="on" data-c="0.6,0.45">斜视</button><button data-c="0,0.05">侧视</button><button data-c="0,1.45">俯视</button><button data-c="1.5708,0.05">正视</button>
+</div>
+
+<div class="card">
+<div class="cap" style="margin-bottom:6px">飞行模态预设</div>
+<div class="row" id="presets" style="padding:0">
+<button class="on" data-p="180,30,0">悬停 Δφ180°</button><button data-p="90,45,0">前飞 Δφ90°</button><button data-p="0,35,0">同相加速</button><button data-p="135,40,25">不对称转弯</button>
+</div>
+<div class="s"><div>前后翅相位差 Δφ<b id="v1"></b></div><input id="dphi" type="range" min="0" max="360" step="5" value="180"></div>
+<div class="s"><div>谐波阶数 K<b id="v2"></b></div><input id="K" type="range" min="1" max="3" step="1" value="3"></div>
+<div class="s"><div>拍动平面倾角 β<b id="v3"></b></div><input id="beta" type="range" min="0" max="70" step="1" value="30"></div>
+<div class="s"><div>左右幅值差动<b id="v4"></b></div><input id="asym" type="range" min="-40" max="40" step="2" value="0"></div>
+<div class="s"><div>慢放速度<b id="v5"></b></div><input id="speed" type="range" min="0.02" max="0.6" step="0.01" value="0.12"></div>
+<div class="row" style="padding:6px 0 0"><button id="play">暂停</button><button id='gh' class='on'>残影</button></div>
+<div class="s"><div>周期相位 ωt<b id="v6"></b></div><input id="scrub" type="range" min="0" max="360" step="1" value="0"></div>
+<div class="leg" style="margin-top:6px"><span><i style="background:#38bdf8"></i>左前 FL</span><span><i style="background:#34d399"></i>右前 FR</span><span><i style="background:#fbbf24"></i>左后 HL</span><span><i style="background:#f472b6"></i>右后 HR</span></div>
+</div>
+
+<div class="card">
+<div class="charts"><canvas id="wave"></canvas><canvas id="spec"></canvas></div>
+<div class="cap" style="margin-top:4px">左：FL(蓝)/HL(黄) 翅尖 z(t) 两个周期；右：对翅尖 z(t) 做 DFT 的幅值谱</div>
+<div id="ph" style="margin-top:6px"></div>
+<div class="cap">验证：k 阶谐波的相位差应等于 k·Δφ（整体时间延迟）。</div>
+</div>
+
+<div class='card'>
+<div class='cap' style='margin-bottom:6px'><b style='color:var(--fg)'>实测数据拟合</b>：CSV 每行 t,wing,x,y,z（wing 取 FL/FR/HL/HR，可只给部分翅；4 列 t,x,y,z 视为 FL），为相对各自翅根的翅尖坐标 (+X前 +Y左 +Z上)。用最小二乘拟合 3 阶谐波，β 需与实测拍动平面一致。</div>
+<textarea id='csv' rows='4' style='width:100%;font:11px monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px' placeholder='t,x,y,z'></textarea>
+<div class='row' style='padding:6px 0 0'><input type='file' id='file' accept='.csv,.txt' style='font-size:12px;max-width:100%'><button id='demo'>生成示例数据</button><button id='fit'>拟合并应用</button><button id='reset'>恢复默认</button></div>
+<div class='s'><div>基频 f₀ (0 = 自动估计)<b id='v7'>自动</b></div><input id='f0' type='range' min='0' max='60' step='1' value='0'></div>
+<div id='fitout' class='cap' style='font-family:monospace'></div>
+<div class='cap'>白点/红点为实测翅尖，彩色闭合曲线为拟合轨迹。</div></div>
+<script>
+const S={dphi:180,K:3,beta:30,asym:0,speed:0.12,play:true,ph:0,yaw:0.6,pit:0.45,zoom:1};
+const W=[
+{k:'FL',c:'56,189,248',x:.45,y:.35,L:4,ch:1.0,left:1,hind:0},
+{k:'FR',c:'52,211,153',x:.45,y:-.35,L:4,ch:1.0,left:0,hind:0},
+{k:'HL',c:'251,191,36',x:-.2,y:.37,L:3.8,ch:1.25,left:1,hind:1},
+{k:'HR',c:'244,114,182',x:-.2,y:-.37,L:3.8,ch:1.25,left:0,hind:1}];
+// 傅里叶系数 [幅值(rad), 相位]：φ 拍动角，θ 偏角(2倍频产生8字)
+const F=[[.8,0],[.07,1],[.03,.3]], T=[[.06,-.8],[.16,1.57],[.03,0]];
+const M=[0,0],DF=JSON.stringify([F,T]);let DATA=[];
+const R=Math.PI/180, $=id=>document.getElementById(id);
+
+function wing(w,ph){
+  const D=w.hind?S.dphi*R:0, am=(w.left?1+S.asym/100:1-S.asym/100)*(w.hind?HS:1);
+  let f=0,t=0;
+  for(let i=0;i<S.K;i++){const a=(i+1)*(ph+D);f+=F[i][0]*Math.cos(a+F[i][1]);t+=T[i][0]*Math.cos(a+T[i][1]);}
+  f=(f+M[0])*am;t=(t+M[1])*am;
+  const sg=w.left?1:-1,c=Math.cos(t),xp=c*Math.sin(f),yp=c*Math.cos(f),zp=Math.sin(t),b=S.beta*R;
+  const u=[xp*Math.cos(b)+zp*Math.sin(b),sg*yp,-xp*Math.sin(b)+zp*Math.cos(b)];
+  return {u,al:.7*Math.sin(ph+D+1.2),tip:[w.x+w.L*u[0],w.y+w.L*u[1],.2+w.L*u[2]]};
+}
+const cv=$('stage'),ctx=cv.getContext('2d');
+let CW,CH;
+function size(){const d=Math.min(devicePixelRatio||1,2);CW=cv.clientWidth;CH=cv.clientHeight;cv.width=CW*d;cv.height=CH*d;ctx.setTransform(d,0,0,d,0,0);
+  for(const id of['wave','spec']){const c=$(id);c.width=c.clientWidth*d;c.height=c.clientHeight*d;c.getContext('2d').setTransform(d,0,0,d,0,0);}}
+addEventListener('resize',size);
+
+function proj(p){
+  const cy=Math.cos(S.yaw),sy=Math.sin(S.yaw),cp=Math.cos(S.pit),sp=Math.sin(S.pit);
+  const xr=p[0]*cy+p[1]*sy, yr=-p[0]*cy*0-p[0]*sy+p[1]*cy, zr=p[2];
+  const up=zr*cp+yr*sp, d=yr*cp-zr*sp, D=22, sc=Math.min(CW,CH*1.2)/12*S.zoom*D/(D+d);
+  return [CW/2+xr*sc, CH*.52-up*sc, sc, d];
+}
+function circle(p,r,col){const q=proj(p);ctx.beginPath();ctx.arc(q[0],q[1],r*q[2],0,7);ctx.fillStyle=col;ctx.fill();}
+
+function poly(w,o){
+  const u=o.u,e=[1,0,0],dd=u[0];
+  let c=[e[0]-dd*u[0],-dd*u[1],-dd*u[2]],n=Math.hypot(...c)||1;c=c.map(v=>v/n);
+  const uc=[u[1]*c[2]-u[2]*c[1],u[2]*c[0]-u[0]*c[2],u[0]*c[1]-u[1]*c[0]],sg=w.left?1:-1,ca=Math.cos(o.al),sa=Math.sin(o.al)*sg;
+  const cc=c.map((v,i)=>v*ca+uc[i]*sa),L=w.L,P=[],Q=[];
+  for(let i=0;i<=10;i++){
+    const s=i/10,lead=w.ch*.3*Math.sqrt(Math.max(0,Math.sin(Math.PI*(.05+.9*s)))),trail=w.ch*(w.hind?1.05:.68)*Math.pow(Math.max(0,Math.sin(Math.PI*(.1+.82*s))),.6)*(w.hind?1.15-.5*s:1);
+    const b=[w.x+u[0]*L*s,w.y+u[1]*L*s,.2+u[2]*L*s];
+    P.push(b.map((v,j)=>v+cc[j]*lead));Q.push(b.map((v,j)=>v-cc[j]*trail));
+  }
+  return P.concat(Q.reverse());
+}
+
+function draw(){
+  const st=getComputedStyle(document.documentElement),bg=st.getPropertyValue('--bg'),fg=st.getPropertyValue('--fg'),mut=st.getPropertyValue('--mut');
+  ctx.fillStyle=bg;ctx.fillRect(0,0,CW,CH);
+  // 地面参考轴
+  const ax=[[[0,0,-2.5],[3,0,-2.5],'前 X'],[[0,0,-2.5],[0,3,-2.5],'左 Y'],[[0,0,-2.5],[0,0,.5],'上 Z']];
+  ctx.lineWidth=1;ctx.font='11px sans-serif';
+  ax.forEach(a=>{const p=proj(a[0]),q=proj(a[1]);ctx.strokeStyle=mut;ctx.globalAlpha=.5;ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke();ctx.fillStyle=mut;ctx.fillText(a[2],q[0]+3,q[1]);});
+  ctx.globalAlpha=1;
+  const os=W.map(w=>wing(w,S.ph));
+  // 一周期闭合轨迹
+  W.forEach(w=>{ctx.beginPath();for(let i=0;i<=90;i++){const q=proj(wing(w,i/90*2*Math.PI).tip);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);}
+    ctx.strokeStyle=`rgb(${w.c})`;ctx.lineWidth=1.6;ctx.stroke();});
+  if(DATA.length){ctx.fillStyle='#ef4444';DATA.forEach(d=>{const q=proj([d[3].x+d[0],d[3].y+d[1],.2+d[2]]);ctx.fillRect(q[0]-1.5,q[1]-1.5,3,3);});}
+  // 机体
+  const b0=proj([-.3,0,.1]),b1=proj([-5,0,-.1]);
+  ctx.lineCap='round';
+  drawBody();
+  // 翅膀按深度排序
+  const items=W.map((w,i)=>{const pts=poly(w,os[i]).map(proj);return{w,pts,d:pts.reduce((a,p)=>a+p[3],0)/pts.length};}).sort((a,b)=>b.d-a.d);
+  if(GH)drawGhosts();
+  items.forEach(it=>{drawWingFancy(it,1);return;ctx.beginPath();it.pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
+    ctx.fillStyle=`rgba(${it.w.c},.32)`;ctx.fill();ctx.strokeStyle=`rgba(${it.w.c},.95)`;ctx.lineWidth=1.2;ctx.stroke();});
+  W.forEach((w,i)=>circle(os[i].tip,.09,'#fff'));
+}
+
+function chartZ(){
+  const N=128,z=(w,i)=>wing(w,i/N*2*Math.PI).tip[2];
+  // 波形
+  const c=$('wave'),g=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,st=getComputedStyle(document.documentElement);
+  g.clearRect(0,0,w,h);g.strokeStyle=st.getPropertyValue('--line');g.beginPath();g.moveTo(0,h/2);g.lineTo(w,h/2);g.stroke();
+  [[W[0],'#38bdf8'],[W[2],'#fbbf24']].forEach(([wg,col])=>{g.beginPath();g.strokeStyle=col;g.lineWidth=2;
+    for(let i=0;i<=200;i++){const ph=i/100*2*Math.PI,y=h/2-(wing(wg,ph).tip[2]-.2)*h/6,x=i/200*w;i?g.lineTo(x,y):g.moveTo(x,y);}g.stroke();});
+  const cx=((S.ph/(2*Math.PI))%1)/2*w;g.strokeStyle=st.getPropertyValue('--mut');g.setLineDash([3,3]);g.lineWidth=1;g.beginPath();g.moveTo(cx,0);g.lineTo(cx,h);g.moveTo(cx+w/2,0);g.lineTo(cx+w/2,h);g.stroke();g.setLineDash([]);
+  // DFT
+  const dft=wg=>{const r=[];for(let k=1;k<=6;k++){let re=0,im=0;for(let i=0;i<N;i++){const v=z(wg,i),a=2*Math.PI*k*i/N;re+=v*Math.cos(a);im-=v*Math.sin(a);}r.push({a:2*Math.hypot(re,im)/N,p:Math.atan2(im,re)});}return r;};
+  const a=dft(W[0]),b=dft(W[2]),s=$('spec').getContext('2d'),sw=$('spec').clientWidth,sh=$('spec').clientHeight;
+  s.clearRect(0,0,sw,sh);const mx=Math.max(...a.map(v=>v.a),...b.map(v=>v.a),.5),gw=sw/6;
+  s.font='10px sans-serif';s.textAlign='center';
+  for(let k=0;k<6;k++){[[a,'#38bdf8',-1],[b,'#fbbf24',1]].forEach(([d,col,o])=>{const bh=d[k].a/mx*(sh-22);s.fillStyle=col;s.fillRect(gw*(k+.5)+(o<0?-7:1),sh-16-bh,6,bh);});
+    s.fillStyle=st.getPropertyValue('--mut');s.fillText('k='+(k+1),gw*(k+.5),sh-3);}
+  let t='';for(let k=0;k<3;k++){let d=((b[k].p-a[k].p)/R+720)%360;t+=`k=${k+1}: 相位差 ${d.toFixed(0)}° (k·Δφ=${(((k+1)*S.dphi)%360)}°)<br>`;}
+  $('ph').innerHTML=t;
+}
+
+function ui(){
+  $('v1').textContent=S.dphi+'°';$('v2').textContent='K = '+S.K;$('v3').textContent=S.beta+'°';
+  $('v4').textContent=(S.asym>0?'+':'')+S.asym+'%';$('v5').textContent=S.speed.toFixed(2)+' 周期/秒';
+  $('v6').textContent=Math.round(S.ph/R%360)+'°';
+}
+[['dphi','dphi'],['K','K'],['beta','beta'],['asym','asym'],['speed','speed']].forEach(([id,k])=>$(id).oninput=e=>{S[k]=parseFloat(e.target.value);ui();});
+$('scrub').oninput=e=>{S.ph=parseFloat(e.target.value)*R;ui();};
+$('play').onclick=()=>{S.play=!S.play;$('play').textContent=S.play?'暂停':'播放';};
+$('presets').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  [...$('presets').children].forEach(x=>x.classList.toggle('on',x===b));
+  const[p,be,as]=b.dataset.p.split(',').map(Number);S.dphi=p;S.beta=be;S.asym=as;
+  $('dphi').value=p;$('beta').value=be;$('asym').value=as;ui();};
+$('cams').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  [...$('cams').children].forEach(x=>x.classList.toggle('on',x===b));
+  const[y,p]=b.dataset.c.split(',').map(Number);S.yaw=y;S.pit=p;};
+
+// 拖动旋转 / 双指缩放
+const ptr=new Map();let pd=0;
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);if(ptr.size==2){const[a,b]=[...ptr.values()];pd=Math.hypot(a[0]-b[0],a[1]-b[1]);}};
+cv.onpointermove=e=>{const p=ptr.get(e.pointerId);if(!p)return;
+  if(ptr.size==1){S.yaw+=(e.clientX-p[0])*.01;S.pit=Math.max(-1.5,Math.min(1.5,S.pit+(e.clientY-p[1])*.01));}
+  ptr.set(e.pointerId,[e.clientX,e.clientY]);
+  if(ptr.size==2){const[a,b]=[...ptr.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pd)S.zoom=Math.max(.5,Math.min(3,S.zoom*d/pd));pd=d;}};
+cv.onpointerup=cv.onpointercancel=e=>{ptr.delete(e.pointerId);pd=0;};
+cv.onwheel=e=>{e.preventDefault();S.zoom=Math.max(.5,Math.min(3,S.zoom*(e.deltaY>0?.92:1.08)));};
+
+let GH=true;
+function drawWingFancy(it,al){
+ const p=it.pts,c=it.w.c,L=(a,b)=>ctx.lineTo(a,b);
+ ctx.beginPath();p.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();
+ {const g=ctx.createLinearGradient(p[0][0],p[0][1],p[10][0],p[10][1]);g.addColorStop(0,`rgba(${c},${.4*al})`);g.addColorStop(1,`rgba(255,255,255,${.12*al})`);ctx.fillStyle=g;}ctx.fill();if(al<1)return;
+ ctx.strokeStyle=`rgba(${c},.6)`;ctx.lineWidth=.8;ctx.stroke();
+ ctx.lineWidth=.6;ctx.strokeStyle=`rgba(${c},.45)`;ctx.beginPath();
+ for(let i=2;i<=9;i++){ctx.moveTo(p[i][0],p[i][1]);ctx.lineTo(p[21-i][0],p[21-i][1]);}ctx.stroke();
+ ctx.strokeStyle=`rgb(${c})`;ctx.lineWidth=2.2;ctx.beginPath();for(let i=0;i<=10;i++)i?ctx.lineTo(p[i][0],p[i][1]):ctx.moveTo(p[i][0],p[i][1]);ctx.stroke();
+ const q=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],s1=q(p[8],p[13],.2),s2=q(p[9],p[12],.2);
+ ctx.beginPath();ctx.moveTo(p[8][0],p[8][1]);ctx.lineTo(p[9][0],p[9][1]);ctx.lineTo(s2[0],s2[1]);ctx.lineTo(s1[0],s1[1]);ctx.closePath();ctx.fillStyle='rgba(30,30,40,.85)';ctx.fill();
+}
+function drawGhosts(){for(let j=4;j>=1;j--)W.forEach(w=>drawWingFancy({w,pts:poly(w,wing(w,S.ph-j*.12)).map(proj)},.9-j*.18));}
+$('gh').onclick=()=>{GH=!GH;$('gh').classList.toggle('on',GH);};
+
+// ===== 实测数据拟合 =====
+function lsq(ts,ys,f,K){const n=1+2*K,A=Array.from({length:n},()=>new Array(n+1).fill(0));
+ ts.forEach((t,j)=>{const b=[1];for(let k=1;k<=K;k++)b.push(Math.cos(2*Math.PI*k*f*t),Math.sin(2*Math.PI*k*f*t));
+  for(let i=0;i<n;i++){for(let m=0;m<n;m++)A[i][m]+=b[i]*b[m];A[i][n]+=b[i]*ys[j];}});
+ for(let i=0;i<n;i++){let p=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[p][i]))p=r;[A[i],A[p]]=[A[p],A[i]];
+  for(let r=0;r<n;r++)if(r!=i){const q=A[r][i]/A[i][i];for(let c=i;c<=n;c++)A[r][c]-=q*A[i][c];}}
+ return A.map((r,i)=>r[n]/r[i]);}
+function ev(c,t,f){let v=c[0];for(let k=1;k<=3;k++)v+=c[2*k-1]*Math.cos(2*Math.PI*k*f*t)+c[2*k]*Math.sin(2*Math.PI*k*f*t);return v;}
+function fitAt(ts,a1,a2,f){const a=lsq(ts,a1,f,3),b=lsq(ts,a2,f,3);let e=0;ts.forEach((t,j)=>{e+=(a1[j]-ev(a,t,f))**2+(a2[j]-ev(b,t,f))**2;});return{a,b,e};}
+const wrap=x=>Math.atan2(Math.sin(x),Math.cos(x));
+function doFit(){
+ const rows=$('csv').value.trim().split(/\r?\n/).map(l=>l.split(/[,;\s]+/).map(Number)).filter(r=>r.length>=4&&r.every(isFinite));
+ if(rows.length<12){$('fitout').textContent='数据不足：至少 12 行 t,x,y,z';return;}
+ const sg=rows.reduce((a,r)=>a+r[2],0)<0?-1:1,b=S.beta*R,ts=[],ph=[],th=[],nr=[];
+ rows.forEach(r=>{const y=sg*r[2],n=Math.hypot(r[1],y,r[3])||1,x=r[1]/n,z=r[3]/n,yy=y/n,xp=x*Math.cos(b)-z*Math.sin(b),zp=x*Math.sin(b)+z*Math.cos(b);
+  ts.push(r[0]);ph.push(Math.atan2(xp,yy));th.push(Math.asin(Math.max(-1,Math.min(1,zp))));nr.push(n);});
+ let f=+$('f0').value,best;
+ if(f>0)best=fitAt(ts,ph,th,f);else{let bf=5,be=1e9;for(let g=5;g<=60;g+=.25){const e=fitAt(ts,ph,th,g).e;if(e<be){be=e;bf=g;}}
+  let lo=bf-.25;be=1e9;for(let g=lo;g<=bf+.25;g+=.02){const e=fitAt(ts,ph,th,g).e;if(e<be){be=e;f=g;}}best=fitAt(ts,ph,th,f);}
+ const co=c=>[1,2,3].map(k=>({a:Math.hypot(c[2*k-1],c[2*k]),p:Math.atan2(-c[2*k],c[2*k-1])})),P=co(best.a),Q=co(best.b),p1=P[0].p;
+ for(let i=0;i<3;i++){F[i]=[P[i].a,wrap(P[i].p-(i+1)*p1)];T[i]=[Q[i].a,wrap(Q[i].p-(i+1)*p1)];}
+ M[0]=best.a[0];M[1]=best.b[0];
+ const med=nr.slice().sort((a,c)=>a-c)[nr.length>>1];W[0].L=W[1].L=med;W[2].L=W[3].L=med*.95;
+ DATA=rows.slice(0,500).map(r=>[r[1],sg*r[2],r[3]]);
+ S.K=3;$('K').value=3;ui();
+ const d=x=>(x/R).toFixed(1)+'°';
+ $('fitout').innerHTML=`f₀=${f.toFixed(2)} Hz，翅长≈${med.toFixed(2)}，RMS=${Math.sqrt(best.e/(2*ts.length)).toFixed(3)} rad<br>φ 幅值: ${P.map(v=>d(v.a)).join(' / ')}<br>θ 幅值: ${Q.map(v=>d(v.a)).join(' / ')}<br>均值 φ₀=${d(M[0])} θ₀=${d(M[1])}`;
+}
+$('fit').onclick=doFit;
+$('f0').oninput=e=>$('v7').textContent=e.target.value>0?e.target.value+' Hz':'自动';
+$('file').onchange=e=>{const fl=e.target.files[0];if(!fl)return;const r=new FileReader();r.onload=()=>{$('csv').value=r.result;};r.readAsText(fl);};
+$('reset').onclick=()=>{const d=JSON.parse(DF);for(let i=0;i<3;i++){F[i]=d[0][i];T[i]=d[1][i];}M[0]=M[1]=0;DATA=[];W[0].L=W[1].L=4;W[2].L=W[3].L=3.8;$('fitout').textContent='已恢复默认系数';};
+$('demo').onclick=()=>{const tf=[[.75,0],[.1,.9],[.02,.2]],tt=[[.05,-.5],[.14,1.3],[.02,0]],f=30,b=S.beta*R,L=4.2,o=['t,x,y,z'],n=()=>(Math.random()-.5)*.1;
+ for(let j=0;j<90;j++){const t=j*.0011;let p=.05,q=.02;for(let k=1;k<=3;k++){const a=2*Math.PI*k*f*t+.7*k;p+=tf[k-1][0]*Math.cos(a+tf[k-1][1]);q+=tt[k-1][0]*Math.cos(a+tt[k-1][1]);}
+  const c=Math.cos(q),xp=c*Math.sin(p),yp=c*Math.cos(p),zp=Math.sin(q);
+  o.push([t.toFixed(4),(L*(xp*Math.cos(b)+zp*Math.sin(b))+n()).toFixed(3),(L*yp+n()).toFixed(3),(L*(-xp*Math.sin(b)+zp*Math.cos(b))+n()).toFixed(3)].join(','));}
+ $('csv').value=o.join('\n');$('fitout').textContent='示例：真值 f₀=30Hz，φ 幅值 43.0°/5.7°/1.1°，点击“拟合并应用”对比';};
+
+// ===== 四翅联合拟合 =====
+let HS=1;
+const co4=c=>[1,2,3].map(k=>({a:Math.hypot(c[2*k-1],c[2*k]),p:Math.atan2(-c[2*k],c[2*k-1])}));
+function parseRows(){
+ const o={FL:[],FR:[],HL:[],HR:[]};
+ $('csv').value.trim().split(/\r?\n/).forEach(l=>{const c=l.split(/[,;\t ]+/).filter(x=>x!=='');
+  if(c.length>=5&&/^(FL|FR|HL|HR)$/i.test(c[1])){const r=[+c[0],+c[2],+c[3],+c[4]];if(r.every(isFinite))o[c[1].toUpperCase()].push(r);}
+  else if(c.length>=4){const r=c.slice(0,4).map(Number);if(r.every(isFinite))o.FL.push(r);}});
+ return o;}
+function angles(rows,b){
+ const sg=rows.reduce((a,r)=>a+r[2],0)<0?-1:1,ts=[],ph=[],th=[],nr=[];
+ rows.forEach(r=>{const y=sg*r[2],n=Math.hypot(r[1],y,r[3])||1,x=r[1]/n,z=r[3]/n,xp=x*Math.cos(b)-z*Math.sin(b),zp=x*Math.sin(b)+z*Math.cos(b);
+  ts.push(r[0]);ph.push(Math.atan2(xp,y/n));th.push(Math.asin(Math.max(-1,Math.min(1,zp))));nr.push(n);});
+ return{sg,ts,ph,th,nr};}
+function doFit4(){
+ const rows=parseRows(),keys=['FL','FR','HL','HR'].filter(k=>rows[k].length>=12),out=$('fitout');
+ if(!keys.length){out.textContent='数据不足：每个翅至少 12 行';return;}
+ const b=S.beta*R,A={};keys.forEach(k=>A[k]=angles(rows[k],b));
+ let f=+$('f0').value;
+ const E=g=>keys.reduce((s,k)=>s+fitAt(A[k].ts,A[k].ph,A[k].th,g).e,0);
+ if(!(f>0)){let bf=5,be=1e9;for(let g=5;g<=60;g+=.25){const e=E(g);if(e<be){be=e;bf=g;}}be=1e9;for(let g=bf-.25;g<=bf+.25;g+=.02){const e=E(g);if(e<be){be=e;f=g;}}}
+ const Z={},P={},Q={};keys.forEach(k=>{Z[k]=fitAt(A[k].ts,A[k].ph,A[k].th,f);P[k]=co4(Z[k].a);Q[k]=co4(Z[k].b);});
+ const base=keys[0],bw=W.find(w=>w.k===base),both=P.FL&&P.FR,pk=both?['FL','FR']:[base];
+ const s=both?(P.FL[0].a-P.FR[0].a)/(P.FL[0].a+P.FR[0].a):0,bam=bw.left?1+s:1-s,p1=P[base][0].p,mean=(S2,i)=>pk.reduce((x,k)=>x+S2[k][i].a,0)/pk.length;
+ for(let i=0;i<3;i++){F[i]=[mean(P,i),wrap(P[base][i].p-(i+1)*p1)];T[i]=[mean(Q,i),wrap(Q[base][i].p-(i+1)*p1)];}
+ M[0]=Z[base].a[0]/bam;M[1]=Z[base].b[0]/bam;
+ let txt='';
+ const pr=[['FL','HL'],['FR','HR'],['FL','HR'],['FR','HL']].find(p=>P[p[0]]&&P[p[1]]);
+ if(pr){const D=wrap(P[pr[1]][0].p-P[pr[0]][0].p);S.dphi=Math.round((D/R+360)%360);$('dphi').value=S.dphi;
+  HS=P[pr[1]][0].a/P[pr[0]][0].a;
+  const ck=[1,2].map(i=>wrap(P[pr[1]][i].p-P[pr[0]][i].p-(i+1)*D)/R);
+  txt+=`<br>Δφ(${pr[1]}−${pr[0]}) = ${S.dphi}°，k=2/3 相位一致性误差 ${ck.map(v=>v.toFixed(1)+'°').join(' / ')}<br>后/前翅 φ₁ 幅值比 ${HS.toFixed(2)}`;}
+ else txt+='<br>未同时提供前后翅，Δφ 保持不变';
+ if(both){S.asym=Math.max(-40,Math.min(40,Math.round(s*100)));$('asym').value=S.asym;txt+=`<br>左右幅值差动 ${S.asym}%`;}
+ const med=a=>a.slice().sort((x,y)=>x-y)[a.length>>1],nf=['FL','FR'].filter(k=>A[k]).flatMap(k=>A[k].nr),nh=['HL','HR'].filter(k=>A[k]).flatMap(k=>A[k].nr);
+ if(nf.length)W[0].L=W[1].L=med(nf);if(nh.length)W[2].L=W[3].L=med(nh);
+ DATA=keys.flatMap(k=>{const w=W.find(x=>x.k===k);return rows[k].slice(0,150).map(r=>[r[1],(w.left?1:-1)*A[k].sg*r[2],r[3],w]);});
+ S.K=3;$('K').value=3;ui();
+ const d=x=>(x/R).toFixed(1)+'°';
+ out.innerHTML=`f₀=${f.toFixed(2)} Hz · 已拟合: ${keys.join(' ')}<br>`+keys.map(k=>`${k}: RMS ${Math.sqrt(Z[k].e/(2*A[k].ts.length)).toFixed(3)} rad, φ₁=${d(P[k][0].a)}`).join('<br>')+txt;
+}
+function demo4(){
+ const b=S.beta*R,f=30,tf=[[.75,0],[.1,.9],[.02,.2]],tt=[[.05,-.5],[.14,1.3],[.02,0]],D=2.4,o=['t,wing,x,y,z'],n=()=>(Math.random()-.5)*.1;
+ [['FL',1,1,0,4.2],['FR',-1,.85,0,4.2],['HL',1,.95,D,4],['HR',-1,.8,D,4]].forEach(([k,sg,am,d,L])=>{
+  for(let j=0;j<70;j++){const t=j*.0014;let p=.05,q=.02;
+   for(let m=1;m<=3;m++){const a=m*(2*Math.PI*f*t+.7+d);p+=tf[m-1][0]*Math.cos(a+tf[m-1][1]);q+=tt[m-1][0]*Math.cos(a+tt[m-1][1]);}
+   p*=am;q*=am;const c=Math.cos(q),xp=c*Math.sin(p),yp=c*Math.cos(p),zp=Math.sin(q);
+   o.push([t.toFixed(4),k,(L*(xp*Math.cos(b)+zp*Math.sin(b))+n()).toFixed(3),(sg*L*yp+n()).toFixed(3),(L*(-xp*Math.sin(b)+zp*Math.cos(b))+n()).toFixed(3)].join(','));}});
+ $('csv').value=o.join('\n');$('fitout').textContent='示例四翅数据：真值 f₀=30Hz，Δφ≈137°，右翅幅值约为左翅 85%。点击“拟合并应用”对比';}
+$('fit').onclick=doFit4;$('demo').onclick=demo4;$('reset').addEventListener('click',()=>{HS=1;});
+
+function sph(p,r,c1,c2){const q=proj(p),Rr=r*q[2],g=ctx.createRadialGradient(q[0]-Rr*.35,q[1]-Rr*.35,Rr*.1,q[0],q[1],Rr);g.addColorStop(0,c1);g.addColorStop(1,c2);ctx.fillStyle=g;ctx.beginPath();ctx.arc(q[0],q[1],Rr,0,7);ctx.fill();return q;}
+function drawBody(){
+ // 地面阴影
+ const gp=proj([-1.5,0,-2.5]),gr=gp[2]*3.2,sg=ctx.createRadialGradient(gp[0],gp[1],0,gp[0],gp[1],gr);sg.addColorStop(0,'rgba(0,0,0,.28)');sg.addColorStop(1,'rgba(0,0,0,0)');
+ ctx.save();ctx.translate(gp[0],gp[1]);ctx.scale(1,.3);ctx.translate(-gp[0],-gp[1]);ctx.fillStyle=sg;ctx.beginPath();ctx.arc(gp[0],gp[1],gr,0,7);ctx.fill();ctx.restore();
+ // 六条腿
+ ctx.strokeStyle='#1e293b';ctx.lineCap='round';ctx.lineWidth=Math.max(1,.05*proj([0,0,0])[2]);
+ [[.25,.1],[.5,.12],[.75,.12]].forEach(([x,y],i)=>[1,-1].forEach(s=>{const a=proj([x,s*y,-.15]),m=proj([x+.2,s*(y+.3),-.45-i*.05]),e=proj([x+.45,s*(y+.45),-.8]);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(m[0],m[1]);ctx.lineTo(e[0],e[1]);ctx.stroke();}));
+ // 身体各节按深度排序
+ const parts=[];
+ for(let i=0;i<10;i++){const r=.2*(1-.035*i)*(i==0?1.15:1),dk=i%2;parts.push({p:[-.3-i*.5,0,.06-i*.012],r,c1:dk?'#0ea5e9':'#7dd3fc',c2:dk?'#0c2a4d':'#1e5a8a'});}
+ parts.push({p:[-5.4,0,-.05],r:.07,c1:'#64748b',c2:'#0f172a'});
+ parts.push({p:[.0,0,.12],r:.46,c1:'#bef264',c2:'#365314'});parts.push({p:[.6,0,.2],r:.42,c1:'#a3e635',c2:'#3f6212'});
+ parts.push({p:[1.2,0,.22],r:.3,c1:'#475569',c2:'#0f172a'});
+ [1,-1].forEach(s=>parts.push({p:[1.32,s*.22,.34],r:.27,c1:'#bae6fd',c2:'#0c4a6e',eye:1}));
+ parts.forEach(o=>o.d=proj(o.p)[3]);parts.sort((a,b)=>b.d-a.d);
+ parts.forEach(o=>{const q=sph(o.p,o.r,o.c1,o.c2);if(o.eye){ctx.fillStyle='rgba(255,255,255,.7)';ctx.beginPath();ctx.arc(q[0]-o.r*q[2]*.3,q[1]-o.r*q[2]*.35,o.r*q[2]*.16,0,7);ctx.fill();}});
+}
+
+let last=performance.now(),fc=0;
+function loop(n){
+  const dt=Math.min(.05,(n-last)/1000);last=n;
+  if(S.play){S.ph=(S.ph+dt*S.speed*2*Math.PI)%(2*Math.PI);$('scrub').value=Math.round(S.ph/R);ui();}
+  draw();if(fc++%3==0)chartZ();
+  requestAnimationFrame(loop);
+}
+size();ui();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
